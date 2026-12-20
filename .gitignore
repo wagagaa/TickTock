@@ -1,0 +1,11 @@
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# WorkBuddy 项目数据（非源码）
+.workbuddy/
+
+# 构建临时产物
+*.swp
+*~
