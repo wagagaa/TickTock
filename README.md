@@ -4,12 +4,12 @@
 
 ## 下载
 
-最新版本：[v1.0.0](https://github.com/wagagaa/TickTock/releases/tag/v1.0.0)
+最新版本：[v1.0.1](https://github.com/wagagaa/TickTock/releases/tag/v1.0.1)
 
 | 平台 | 文件 | 链接 |
 |------|------|------|
-| macOS（Intel + Apple Silicon） | `TickTock.dmg` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.0/TickTock.dmg) |
-| macOS（Intel + Apple Silicon） | `TickTock.zip` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.0/TickTock.zip) |
+| macOS（Intel + Apple Silicon） | `TickTock.dmg` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.1/TickTock.dmg) |
+| macOS（Intel + Apple Silicon） | `TickTock.zip` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.1/TickTock.zip) |
 
 Universal 双架构，支持 macOS 11.0+。应用未签名/未公证，首次打开若被 Gatekeeper 拦截，右键 → 打开，或执行 `xattr -cr /Applications/TickTock.app`。
 
@@ -68,8 +68,8 @@ codesign --force --deep --sign - Countdown.app
 ## 使用
 
 1. 双击 `Countdown.app` 启动，菜单栏出现 ⏱ 图标
-2. 点图标打开设置，按本轮学习任务输入时长（默认 45 分钟），点「开始」
+2. 点图标 →「设置…」，按本轮学习任务输入时长（默认 45 分钟），点「开始」
 3. 悬浮窗显示剩余时间；到点后按需补时，再给本次专注打分
-4. 打分后进入休息正计时，休息够了点菜单栏「退出倒计时」，开始下一轮
+4. 打分后进入休息正计时，点「重新学习」直接开始下一轮；中途想改设置或结束，点菜单栏 ⏱ →「设置…」
 
 要求 macOS 11.0+，支持 Intel 与 Apple Silicon（Universal 双架构）。
