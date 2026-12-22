@@ -62,7 +62,7 @@ typedef NS_ENUM(NSInteger, AppState) {
     self.statusItem.button.title = @"⏱";
     NSMenu *menu = [[NSMenu alloc] init];
     NSMenuItem *settings = [[NSMenuItem alloc] initWithTitle:@"设置…"
-                                                      action:@selector(openSettings)
+                                                      action:@selector(backToSettings)
                                                keyEquivalent:@""];
     settings.target = self;
     [menu addItem:settings];
@@ -250,7 +250,7 @@ typedef NS_ENUM(NSInteger, AppState) {
     self.panel = p;
 }
 
-// 统一浮窗容器：圆角背景 + 状态圆点 + 标题（内边距）+ 无边框关闭按钮
+// 统一浮窗容器：圆角背景 + 状态圆点 + 标题（右上角不放关闭按钮，返回设置走菜单栏）
 - (NSView *)panelRootWithTitle:(NSString *)title
                        dotColor:(NSColor *)dotColor {
     NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 136)];
@@ -270,22 +270,10 @@ typedef NS_ENUM(NSInteger, AppState) {
 
     // 标题（不贴边，距左 34）
     NSTextField *cap = [self labelWithText:title
-                                     frame:NSMakeRect(34, 103, 170, 16)
+                                     frame:NSMakeRect(34, 103, 206, 16)
                                       font:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
                                      color:[NSColor secondaryLabelColor]];
     [root addSubview:cap];
-
-    // 关闭按钮：纯字符，无系统白色方块
-    NSButton *close = [[NSButton alloc] initWithFrame:NSMakeRect(226, 97, 24, 24)];
-    [[close cell] setBezeled:NO];
-    [[close cell] setBordered:NO];
-    close.target = self;
-    close.action = @selector(backToSettings);
-    NSAttributedString *a = [[NSAttributedString alloc] initWithString:@"✕"
-        attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:14 weight:NSFontWeightMedium],
-                     NSForegroundColorAttributeName: [NSColor tertiaryLabelColor]}];
-    close.attributedTitle = a;
-    [root addSubview:close];
 
     return root;
 }
@@ -417,7 +405,7 @@ typedef NS_ENUM(NSInteger, AppState) {
         case StateBreak: {
             root = [self panelRootWithTitle:@"休息中" dotColor:[self accentGreen]];
             NSTextField *t = [self labelWithText:@"00:00"
-                                            frame:NSMakeRect(0, 48, 260, 52)
+                                            frame:NSMakeRect(0, 54, 260, 48)
                                              font:[NSFont monospacedDigitSystemFontOfSize:42
                                                                                    weight:NSFontWeightMedium]
                                             color:[NSColor labelColor]];
@@ -425,11 +413,17 @@ typedef NS_ENUM(NSInteger, AppState) {
             [root addSubview:t];
             self.timeLabel = t;
             NSTextField *sub = [self labelWithText:@"已休息（正计时）"
-                                             frame:NSMakeRect(0, 30, 260, 14)
+                                             frame:NSMakeRect(0, 38, 260, 14)
                                               font:[NSFont systemFontOfSize:11]
                                              color:[NSColor secondaryLabelColor]];
             sub.alignment = NSTextAlignmentCenter;
             [root addSubview:sub];
+            NSButton *again = [self buttonWithTitle:@"重新学习"
+                                              frame:NSMakeRect(60, 8, 140, 26)
+                                             action:@selector(restartStudy)
+                                                tag:0];
+            [self stylePrimaryButton:again];
+            [root addSubview:again];
             break;
         }
         case StateIdle:
@@ -617,6 +611,11 @@ typedef NS_ENUM(NSInteger, AppState) {
     else if (text.length > 5) size = 36;   // HH:MM:SS
     self.timeLabel.font = [NSFont monospacedDigitSystemFontOfSize:size weight:NSFontWeightMedium];
     self.timeLabel.stringValue = text;
+}
+
+// 休息态「重新学习」：直接用设置里的时长开始下一轮专注
+- (void)restartStudy {
+    [self startCountdown];
 }
 
 // 下一次开始时调用：休息计时重置为 0
