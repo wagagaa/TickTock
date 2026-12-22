@@ -2,6 +2,17 @@
 
 macOS 菜单栏常驻的专注倒计时工具。设置时长后以悬浮窗显示剩余时间，到点提示，可补时、打分并进入休息正计时。
 
+## 下载
+
+最新版本：[v1.0.0](https://github.com/wagagaa/TickTock/releases/tag/v1.0.0)
+
+| 平台 | 文件 | 链接 |
+|------|------|------|
+| macOS（Intel + Apple Silicon） | `TickTock.dmg` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.0/TickTock.dmg) |
+| macOS（Intel + Apple Silicon） | `TickTock.zip` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.0/TickTock.zip) |
+
+Universal 双架构，支持 macOS 11.0+。应用未签名/未公证，首次打开若被 Gatekeeper 拦截，右键 → 打开，或执行 `xattr -cr /Applications/TickTock.app`。
+
 ## 功能
 
 - 菜单栏常驻（⏱ 图标），点击打开设置，关闭窗口不退出
@@ -49,4 +60,4 @@ codesign --force --deep --sign - Countdown.app
 3. 悬浮窗显示倒计时；到点后按提示补时、打分或结束
 4. 随时点菜单栏图标回到设置，或选择「退出倒计时」
 
-要求 macOS 11.0+，Apple Silicon（arm64）。
+要求 macOS 11.0+，支持 Intel 与 Apple Silicon（Universal 双架构）。
