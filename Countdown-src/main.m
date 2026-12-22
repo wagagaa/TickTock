@@ -405,21 +405,15 @@ typedef NS_ENUM(NSInteger, AppState) {
         case StateBreak: {
             root = [self panelRootWithTitle:@"休息中" dotColor:[self accentGreen]];
             NSTextField *t = [self labelWithText:@"00:00"
-                                            frame:NSMakeRect(0, 54, 260, 48)
+                                            frame:NSMakeRect(0, 46, 260, 54)
                                              font:[NSFont monospacedDigitSystemFontOfSize:42
                                                                                    weight:NSFontWeightMedium]
                                             color:[NSColor labelColor]];
             t.alignment = NSTextAlignmentCenter;
             [root addSubview:t];
             self.timeLabel = t;
-            NSTextField *sub = [self labelWithText:@"已休息（正计时）"
-                                             frame:NSMakeRect(0, 38, 260, 14)
-                                              font:[NSFont systemFontOfSize:11]
-                                             color:[NSColor secondaryLabelColor]];
-            sub.alignment = NSTextAlignmentCenter;
-            [root addSubview:sub];
             NSButton *again = [self buttonWithTitle:@"重新学习"
-                                              frame:NSMakeRect(60, 8, 140, 26)
+                                              frame:NSMakeRect(60, 8, 140, 30)
                                              action:@selector(restartStudy)
                                                 tag:0];
             [self stylePrimaryButton:again];
