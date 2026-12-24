@@ -4,12 +4,12 @@
 
 ## 下载
 
-最新版本：[v1.0.5](https://github.com/wagagaa/TickTock/releases/tag/v1.0.5)
+最新版本：[v1.0.6](https://github.com/wagagaa/TickTock/releases/tag/v1.0.6)
 
 | 平台 | 文件 | 链接 |
 |------|------|------|
-| macOS（Intel + Apple Silicon） | `TickTock.dmg` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.5/TickTock.dmg) |
-| macOS（Intel + Apple Silicon） | `TickTock.zip` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.5/TickTock.zip) |
+| macOS（Intel + Apple Silicon） | `TickTock.dmg` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.6/TickTock.dmg) |
+| macOS（Intel + Apple Silicon） | `TickTock.zip` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.6/TickTock.zip) |
 
 Universal 双架构，支持 macOS 11.0+。应用未签名/未公证，首次打开若被 Gatekeeper 拦截，右键 → 打开，或执行 `xattr -cr /Applications/TickTock.app`。
 
@@ -30,7 +30,7 @@ Universal 双架构，支持 macOS 11.0+。应用未签名/未公证，首次打
 - **补时**：到点后可选择 +5 / +10 / +15 分钟或自定义，机会仅一次
 - **打分**：补时或结束后给本次专注打分（1–5）
 - **休息**：打分后进入休息正计时，从 0 开始累计
-- **统计**：休息态右上角「统计 ▾」展开，查看今日 / 本周 / 本月专注时长与次数，点「收起 ▴」恢复；默认收起
+- **统计折线图**：休息态右上角「统计 ▾」展开，日 / 周 / 月三个 tab 切换查看专注趋势——日看今日 24 小时分布，周看本周周一至周日，月看本月每天；折线图带渐变填充、峰值高亮与汇总（总时长 · 次数 / 峰值时段），点「收起 ▴」恢复；默认收起
 
 ## 适用场景
 
@@ -71,6 +71,6 @@ codesign --force --deep --sign - Countdown.app
 1. 双击 `Countdown.app` 启动，菜单栏出现 ⏱ 图标
 2. 点图标 →「设置…」，按本轮学习任务输入时长（默认 45 分钟），点「开始」
 3. 悬浮窗显示剩余时间；到点后按需补时，再给本次专注打分
-4. 打分后进入休息正计时，点「重新学习」会打开时长设置界面，休息正计时继续显示，直到重新选好时长点「开始」进入下一轮；休息时点浮窗右上角「统计 ▾」可展开看今日 / 本周 / 本月专注时长，中途想改设置或结束，点菜单栏 ⏱ →「设置…」
+4. 打分后进入休息正计时，点「重新学习」会打开时长设置界面，休息正计时继续显示，直到重新选好时长点「开始」进入下一轮；休息时点浮窗右上角「统计 ▾」可展开看专注统计折线图（日 / 周 / 月 tab 切换），中途想改设置或结束，点菜单栏 ⏱ →「设置…」
 
 要求 macOS 11.0+，支持 Intel 与 Apple Silicon（Universal 双架构）。

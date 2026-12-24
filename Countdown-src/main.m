@@ -9,6 +9,148 @@
 - (BOOL)canBecomeKeyWindow { return YES; }
 @end
 
+// 统计折线图：自绘网格、平滑曲线、渐变填充、数据点与横轴标签（类似 ECharts 基础折线图）
+@interface StatsChartView : NSView
+@property (nonatomic, copy) NSArray<NSNumber *> *values;   // 各时间桶专注秒数
+@property (nonatomic, copy) NSArray<NSString *> *labels;   // 横轴标签（空串表示不画）
+@property (nonatomic, strong) NSColor *accent;             // 线条/填充主色
+@property (nonatomic, copy) NSString *maxLabel;            // 纵轴顶端刻度文案
+@end
+
+@implementation StatsChartView
+
+// Catmull-Rom 样条转三次贝塞尔：曲线穿过每个数据点（与 ECharts smooth 折线一致）
+static void StatsAddSmoothSegment(NSBezierPath *path, NSPoint p0, NSPoint p1, NSPoint p2, NSPoint p3,
+                                  CGFloat minY, CGFloat maxY) {
+    NSPoint c1 = NSMakePoint(p1.x + (p2.x - p0.x) / 6.0, p1.y + (p2.y - p0.y) / 6.0);
+    NSPoint c2 = NSMakePoint(p2.x - (p3.x - p1.x) / 6.0, p2.y - (p3.y - p1.y) / 6.0);
+    // 控制点纵坐标夹在绘图区内，避免样条在峰值/零值处过冲出上下边界
+    c1.y = MAX(minY, MIN(maxY, c1.y));
+    c2.y = MAX(minY, MIN(maxY, c2.y));
+    [path curveToPoint:p2 controlPoint1:c1 controlPoint2:c2];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    NSUInteger n = self.values.count;
+    if (n == 0) return;
+    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
+    CGFloat padL = 4, padR = 4, padT = 16, padB = 16;
+    NSRect plot = NSMakeRect(padL, padB, w - padL - padR, h - padT - padB);
+    if (plot.size.width <= 4 || plot.size.height <= 4) return;
+
+    double maxV = 0;
+    for (NSNumber *v in self.values) maxV = MAX(maxV, v.doubleValue);
+    // 顶部留 18% 余量，避免峰值贴边；无数据时给 1 分钟基准高度
+    double yMax = maxV > 0 ? maxV * 1.18 : 60.0;
+    if (yMax < 60.0) yMax = 60.0;
+
+    // 横向网格线（中线、顶线，虚线）
+    NSColor *grid = [[NSColor separatorColor] colorWithAlphaComponent:0.55];
+    for (int k = 1; k <= 2; k++) {
+        CGFloat gy = NSMinY(plot) + plot.size.height * k / 2.0;
+        NSBezierPath *g = [NSBezierPath bezierPath];
+        [g moveToPoint:NSMakePoint(NSMinX(plot), gy)];
+        [g lineToPoint:NSMakePoint(NSMaxX(plot), gy)];
+        g.lineWidth = 1;
+        CGFloat dash[2] = {3, 3};
+        [g setLineDash:dash count:2 phase:0];
+        [grid setStroke];
+        [g stroke];
+    }
+    // 基线
+    NSBezierPath *base = [NSBezierPath bezierPath];
+    [base moveToPoint:NSMakePoint(NSMinX(plot), NSMinY(plot))];
+    [base lineToPoint:NSMakePoint(NSMaxX(plot), NSMinY(plot))];
+    base.lineWidth = 1;
+    [[NSColor separatorColor] setStroke];
+    [base stroke];
+
+    // 数据点坐标
+    NSUInteger cnt = MIN(n, (NSUInteger)64);
+    NSPoint pts[64];
+    for (NSUInteger i = 0; i < cnt; i++) {
+        CGFloat x = cnt == 1 ? NSMidX(plot)
+                            : NSMinX(plot) + plot.size.width * (CGFloat)i / (CGFloat)(cnt - 1);
+        double v = MIN(self.values[i].doubleValue, yMax);
+        CGFloat y = NSMinY(plot) + plot.size.height * (CGFloat)(v / yMax);
+        pts[i] = NSMakePoint(x, y);
+    }
+
+    // 平滑折线路径：相邻点中点做衔接，原始点做控制点
+    if (cnt >= 2) {
+        NSBezierPath *line = [NSBezierPath bezierPath];
+        [line moveToPoint:pts[0]];
+        for (NSUInteger i = 0; i + 1 < cnt; i++) {
+            NSPoint p0 = (i == 0) ? pts[0] : pts[i - 1];
+            NSPoint p1 = pts[i];
+            NSPoint p2 = pts[i + 1];
+            NSPoint p3 = (i + 2 < cnt) ? pts[i + 2] : pts[cnt - 1];
+            StatsAddSmoothSegment(line, p0, p1, p2, p3, NSMinY(plot), NSMaxY(plot));
+        }
+
+        // 线下渐变填充
+        NSBezierPath *fill = [line copy];
+        [fill lineToPoint:NSMakePoint(pts[cnt-1].x, NSMinY(plot))];
+        [fill lineToPoint:NSMakePoint(pts[0].x, NSMinY(plot))];
+        [fill closePath];
+        NSGradient *grad = [[NSGradient alloc]
+            initWithStartingColor:[self.accent colorWithAlphaComponent:0.26]
+                      endingColor:[self.accent colorWithAlphaComponent:0.02]];
+        [grad drawInBezierPath:fill angle:-90];
+
+        // 折线
+        line.lineWidth = 2.0;
+        line.lineJoinStyle = NSLineJoinStyleRound;
+        line.lineCapStyle = NSLineCapStyleRound;
+        [self.accent setStroke];
+        [line stroke];
+    }
+
+    // 数据点：非零值画小圆点，峰值点加白圈放大（ECharts emphasis 风格）
+    for (NSUInteger i = 0; i < cnt; i++) {
+        double v = self.values[i].doubleValue;
+        if (v <= 0) continue;
+        if (maxV > 0 && v >= maxV - 0.001) {
+            NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:
+                NSMakeRect(pts[i].x - 5.0, pts[i].y - 5.0, 10.0, 10.0)];
+            [[NSColor windowBackgroundColor] setFill];
+            [ring fill];
+            NSBezierPath *core = [NSBezierPath bezierPathWithOvalInRect:
+                NSMakeRect(pts[i].x - 3.2, pts[i].y - 3.2, 6.4, 6.4)];
+            [self.accent setFill];
+            [core fill];
+        } else {
+            NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:
+                NSMakeRect(pts[i].x - 2.2, pts[i].y - 2.2, 4.4, 4.4)];
+            [self.accent setFill];
+            [dot fill];
+        }
+    }
+
+    // 纵轴顶端刻度
+    if (self.maxLabel.length > 0) {
+        NSDictionary *attrs = @{NSFontAttributeName: [NSFont systemFontOfSize:9 weight:NSFontWeightMedium],
+                                NSForegroundColorAttributeName: [NSColor tertiaryLabelColor]};
+        [self.maxLabel drawAtPoint:NSMakePoint(NSMinX(plot) + 1, NSMaxY(plot) + 1) withAttributes:attrs];
+    }
+
+    // 横轴标签
+    NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
+    ps.alignment = NSTextAlignmentCenter;
+    NSDictionary *lattrs = @{NSFontAttributeName: [NSFont systemFontOfSize:9],
+                             NSForegroundColorAttributeName: [NSColor tertiaryLabelColor],
+                             NSParagraphStyleAttributeName: ps};
+    for (NSUInteger i = 0; i < cnt && i < self.labels.count; i++) {
+        NSString *s = self.labels[i];
+        if (s.length == 0) continue;
+        CGFloat cx = MAX(14.0, MIN(w - 14.0, pts[i].x));
+        [s drawInRect:NSMakeRect(cx - 16.0, NSMinY(plot) - 14.0, 32.0, 12.0) withAttributes:lattrs];
+    }
+}
+
+@end
+
 @class AppDelegate;
 // 全局强引用：NSApplication.delegate 是 weak，必须有人持有 AppDelegate
 static AppDelegate *gDelegate;
@@ -40,6 +182,7 @@ typedef NS_ENUM(NSInteger, AppState) {
 @property (nonatomic, assign) double focusAccumulatedSeconds; // 本轮专注累计秒数（初始时长 + 补时）
 @property (nonatomic, assign) BOOL focusRecorded;             // 本轮是否已写入统计
 @property (nonatomic, assign) BOOL statsExpanded;             // 休息态统计面板是否展开（默认收起）
+@property (nonatomic, assign) NSInteger statsTab;                 // 统计 tab：0 日 / 1 周 / 2 月
 // 菜单栏
 @property (nonatomic, strong) NSStatusItem *statusItem;
 // 浮窗控件
@@ -279,7 +422,15 @@ typedef NS_ENUM(NSInteger, AppState) {
 - (NSView *)panelRootWithTitle:(NSString *)title
                        dotColor:(NSColor *)dotColor
                          height:(CGFloat)height {
-    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, height)];
+    return [self panelRootWithTitle:title dotColor:dotColor width:260 height:height];
+}
+
+// 可指定宽高的浮窗容器（展开统计时加宽）
+- (NSView *)panelRootWithTitle:(NSString *)title
+                       dotColor:(NSColor *)dotColor
+                          width:(CGFloat)width
+                         height:(CGFloat)height {
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
     root.wantsLayer = YES;
     root.layer.cornerRadius = 18;
     root.layer.masksToBounds = YES;
@@ -296,7 +447,7 @@ typedef NS_ENUM(NSInteger, AppState) {
 
     // 标题（不贴边，距左 34，距顶 17）
     NSTextField *cap = [self labelWithText:title
-                                     frame:NSMakeRect(34, height - 33, 206, 16)
+                                     frame:NSMakeRect(34, height - 33, width - 120, 16)
                                       font:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
                                      color:[NSColor secondaryLabelColor]];
     [root addSubview:cap];
@@ -429,20 +580,21 @@ typedef NS_ENUM(NSInteger, AppState) {
             break;
         }
         case StateBreak: {
-            // 收起时 260x136；展开统计后向下延伸（顶部位置保持不变）
-            CGFloat H = self.statsExpanded ? 268 : 136;
-            root = [self panelRootWithTitle:@"休息中" dotColor:[self accentGreen] height:H];
+            // 收起时 260x136；展开统计后加宽到 300、加高到 400（保持顶部中点不变）
+            CGFloat W = self.statsExpanded ? 300 : 260;
+            CGFloat H = self.statsExpanded ? 400 : 136;
+            root = [self panelRootWithTitle:@"休息中" dotColor:[self accentGreen] width:W height:H];
 
             // 右上角统计展开/收起标记（默认收起）
             NSButton *toggle = [self buttonWithTitle:(self.statsExpanded ? @"收起 ▴" : @"统计 ▾")
-                                               frame:NSMakeRect(200, H - 36, 46, 22)
+                                               frame:NSMakeRect(W - 60, H - 36, 46, 22)
                                               action:@selector(toggleStats)
                                                  tag:0];
             [self styleLinkButton:toggle];
             [root addSubview:toggle];
 
             NSTextField *t = [self labelWithText:@"00:00"
-                                            frame:NSMakeRect(0, H - 90, 260, 54)
+                                            frame:NSMakeRect(0, H - 90, W, 54)
                                              font:[NSFont monospacedDigitSystemFontOfSize:42
                                                                                    weight:NSFontWeightMedium]
                                             color:[NSColor labelColor]];
@@ -451,7 +603,7 @@ typedef NS_ENUM(NSInteger, AppState) {
             self.timeLabel = t;
 
             NSButton *again = [self buttonWithTitle:@"重新学习"
-                                              frame:NSMakeRect(60, H - 128, 140, 30)
+                                              frame:NSMakeRect((W - 140) / 2.0, H - 128, 140, 30)
                                              action:@selector(restartStudy)
                                                 tag:0];
             [self stylePrimaryButton:again];
@@ -459,29 +611,54 @@ typedef NS_ENUM(NSInteger, AppState) {
 
             if (self.statsExpanded) {
                 // 分隔线
-                NSView *sep = [[NSView alloc] initWithFrame:NSMakeRect(22, H - 142, 216, 1)];
+                NSView *sep = [[NSView alloc] initWithFrame:NSMakeRect(22, H - 142, W - 44, 1)];
                 sep.wantsLayer = YES;
                 sep.layer.backgroundColor = [NSColor separatorColor].CGColor;
                 [root addSubview:sep];
 
-                // 今日 / 本周 / 本月专注时长（含次数）
+                // 汇总：当前 tab 的总时长与次数
+                NSDictionary *d = [self statsDataForTab:self.statsTab];
                 NSArray<NSString *> *titles = @[@"今日专注", @"本周专注", @"本月专注"];
-                NSArray<NSString *> *values = [self statsRowValues];
-                for (NSUInteger i = 0; i < titles.count; i++) {
-                    CGFloat y = H - 172 - (CGFloat)i * 34;
-                    NSTextField *name = [self labelWithText:titles[i]
-                                                      frame:NSMakeRect(22, y + 4, 74, 18)
-                                                       font:[NSFont systemFontOfSize:12]
-                                                      color:[NSColor secondaryLabelColor]];
-                    [root addSubview:name];
-                    NSTextField *val = [self labelWithText:values[i]
-                                                     frame:NSMakeRect(98, y, 140, 24)
-                                                      font:[NSFont monospacedDigitSystemFontOfSize:13
-                                                                                            weight:NSFontWeightMedium]
-                                                     color:[NSColor labelColor]];
-                    val.alignment = NSTextAlignmentRight;
-                    [root addSubview:val];
+                [root addSubview:[self labelWithText:titles[self.statsTab]
+                                               frame:NSMakeRect(22, H - 174, 120, 18)
+                                                font:[NSFont systemFontOfSize:12]
+                                               color:[NSColor secondaryLabelColor]]];
+                NSTextField *val = [self labelWithText:d[@"summary"]
+                                                 frame:NSMakeRect(W - 22 - 170, H - 178, 170, 22)
+                                                  font:[NSFont monospacedDigitSystemFontOfSize:14
+                                                                                        weight:NSFontWeightMedium]
+                                                 color:[NSColor labelColor]];
+                val.alignment = NSTextAlignmentRight;
+                [root addSubview:val];
+
+                // 日 / 周 / 月 切换 tab
+                NSArray<NSString *> *tabTitles = @[@"日", @"周", @"月"];
+                CGFloat tabY = H - 214;
+                CGFloat tabW = (W - 44 - 8) / 3.0;
+                for (NSInteger i = 0; i < 3; i++) {
+                    NSButton *tab = [self buttonWithTitle:tabTitles[i]
+                                                    frame:NSMakeRect(22 + i * (tabW + 4), tabY, tabW, 26)
+                                                   action:@selector(selectStatsTab:)
+                                                      tag:i];
+                    [self styleStatsTabButton:tab selected:(i == self.statsTab)];
+                    [root addSubview:tab];
                 }
+
+                // 折线图
+                StatsChartView *chart = [[StatsChartView alloc] initWithFrame:NSMakeRect(18, 46, W - 36, 134)];
+                chart.values = d[@"values"];
+                chart.labels = d[@"labels"];
+                chart.accent = [self accentBlue];
+                chart.maxLabel = [self formatDurationShort:[d[@"peak"] doubleValue]];
+                [root addSubview:chart];
+
+                // 底部峰值说明
+                NSTextField *foot = [self labelWithText:d[@"peakText"]
+                                                  frame:NSMakeRect(22, 22, W - 44, 14)
+                                                   font:[NSFont systemFontOfSize:10.5]
+                                                  color:[NSColor secondaryLabelColor]];
+                foot.alignment = NSTextAlignmentCenter;
+                [root addSubview:foot];
             }
             break;
         }
@@ -490,16 +667,17 @@ typedef NS_ENUM(NSInteger, AppState) {
     }
 
     if (root) {
-        // 先按内容高度调整窗口尺寸（如休息态展开统计）：顶部位置固定，向下伸缩；
+        // 先按内容尺寸调整窗口（如休息态展开统计时加宽加高）：顶部中点固定，向两侧/下方伸缩；
         // 再赋 contentView，因为 setContentView 会把内容视图 frame 改成窗口当前内容大小
+        CGFloat targetW = root.frame.size.width;
         CGFloat targetH = root.frame.size.height;
         NSRect f = self.panel.frame;
-        if (fabs(f.size.height - targetH) > 0.5 || fabs(f.size.width - 260.0) > 0.5) {
-            NSRect nf = NSMakeRect(f.origin.x, NSMaxY(f) - targetH, 260, targetH);
+        if (fabs(f.size.height - targetH) > 0.5 || fabs(f.size.width - targetW) > 0.5) {
+            NSRect nf = NSMakeRect(NSMidX(f) - targetW / 2.0, NSMaxY(f) - targetH, targetW, targetH);
             [self.panel setFrame:nf display:NO];
         }
         self.panel.contentView = root;
-        root.frame = NSMakeRect(0, 0, 260, targetH);
+        root.frame = NSMakeRect(0, 0, targetW, targetH);
         [self.panel orderFrontRegardless];
         // 补时界面：让浮窗成为 key window 并把键盘焦点交给输入框，否则无法输入。
         // 次按钮样式统一后，其他状态不主动抢焦点。
@@ -648,6 +826,7 @@ typedef NS_ENUM(NSInteger, AppState) {
     [self.breakTimer invalidate];
     // 每次进入休息，统计面板默认收起
     self.statsExpanded = NO;
+    self.statsTab = 0;
     // 起点已在专注到点时记录；这里仅兜底（正常流程不会触发）
     if (!self.breakStartDate) self.breakStartDate = [NSDate date];
     [self applyState:StateBreak];
@@ -695,12 +874,36 @@ typedef NS_ENUM(NSInteger, AppState) {
     [self openSettings];
 }
 
-#pragma mark - 统计（专注时长：天 / 周 / 月）
+#pragma mark - 统计（专注时长：日 / 周 / 月折线图）
 // 休息态右上角「统计 ▾ / 收起 ▴」切换
 - (void)toggleStats {
     self.statsExpanded = !self.statsExpanded;
     [self applyState:StateBreak];
     [self updateBreak]; // 重建浮窗后立即刷新一次时间，避免短暂显示 00:00
+}
+
+// 日 / 周 / 月 tab 切换
+- (void)selectStatsTab:(NSButton *)sender {
+    if (sender.tag == self.statsTab) return;
+    self.statsTab = sender.tag;
+    [self applyState:StateBreak];
+    [self updateBreak];
+}
+
+// tab 按钮样式：选中为实心主色 + 白字，未选中为透明底 + 次级文字
+- (void)styleStatsTabButton:(NSButton *)button selected:(BOOL)selected {
+    [[button cell] setBezeled:NO];
+    [[button cell] setBordered:NO];
+    [[button cell] setFocusRingType:NSFocusRingTypeNone];
+    button.wantsLayer = YES;
+    button.layer.cornerRadius = 7;
+    button.layer.backgroundColor = selected ? [self accentBlue].CGColor : [NSColor clearColor].CGColor;
+    NSAttributedString *a = [[NSAttributedString alloc] initWithString:button.title
+        attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:12
+                                            weight:(selected ? NSFontWeightSemibold : NSFontWeightRegular)],
+                     NSForegroundColorAttributeName: selected ? [NSColor whiteColor]
+                                                              : [NSColor secondaryLabelColor]}];
+    button.attributedTitle = a;
 }
 
 // 读取已保存的专注记录：[{ t: 结束时间戳, s: 专注秒数 }]
@@ -731,32 +934,110 @@ typedef NS_ENUM(NSInteger, AppState) {
     return [NSString stringWithFormat:@"%ldm", m];
 }
 
-// 今日 / 本周 / 本月 三行文案（专注时长 + 次数）；一周从周一开始
-- (NSArray<NSString *> *)statsRowValues {
-    NSDate *now = [NSDate date];
+// 统计图数据：按 tab 把专注记录归入时间桶
+// 日：今日 24 小时（每小时一桶）
+// 周：本周 7 天（周一 ~ 周日）
+// 月：本月每天（1 号 ~ 月末）
+// 返回 @{ values, labels, total, count, peak, peakText, summary }
+- (NSDictionary *)statsDataForTab:(NSInteger)tab {
     NSCalendar *cal = [[NSCalendar currentCalendar] copy];
     cal.firstWeekday = 2; // 周一作为一周的第一天
+    NSDate *now = [NSDate date];
     NSDate *dayStart = [cal startOfDayForDate:now];
     NSDate *weekStart = nil;
     NSDate *monthStart = nil;
     [cal rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&weekStart interval:NULL forDate:now];
     [cal rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:NULL forDate:now];
+    NSInteger daysInMonth = [cal rangeOfUnit:NSCalendarUnitDay
+                                      inUnit:NSCalendarUnitMonth
+                                     forDate:now].length;
 
-    double daySec = 0, weekSec = 0, monthSec = 0;
-    NSInteger dayCnt = 0, weekCnt = 0, monthCnt = 0;
+    NSInteger buckets = 24;
+    if (tab == 1) buckets = 7;
+    else if (tab == 2) buckets = daysInMonth;
+
+    NSMutableArray<NSNumber *> *vals = [NSMutableArray arrayWithCapacity:buckets];
+    for (NSInteger i = 0; i < buckets; i++) [vals addObject:@0];
+
+    double total = 0;
+    NSInteger count = 0;
     for (NSDictionary *r in [self focusRecords]) {
         double sec = [r[@"s"] doubleValue];
         if (sec <= 0) continue;
         NSDate *d = [NSDate dateWithTimeIntervalSince1970:[r[@"t"] doubleValue]];
-        if ([d compare:dayStart] != NSOrderedAscending)   { daySec += sec;   dayCnt++; }
-        if ([d compare:weekStart] != NSOrderedAscending)  { weekSec += sec;  weekCnt++; }
-        if ([d compare:monthStart] != NSOrderedAscending) { monthSec += sec; monthCnt++; }
+        NSInteger idx = -1;
+        if (tab == 0) {
+            if ([d compare:dayStart] != NSOrderedAscending) {
+                idx = [cal component:NSCalendarUnitHour fromDate:d];
+            }
+        } else if (tab == 1) {
+            if ([d compare:weekStart] != NSOrderedAscending) {
+                NSInteger wd = [cal component:NSCalendarUnitWeekday fromDate:d]; // 1=周日 … 7=周六
+                idx = (wd + 5) % 7;                                               // 周一=0 … 周日=6
+            }
+        } else {
+            if ([d compare:monthStart] != NSOrderedAscending) {
+                idx = [cal component:NSCalendarUnitDay fromDate:d] - 1;
+            }
+        }
+        if (idx < 0 || idx >= buckets) continue;
+        vals[(NSUInteger)idx] = @(vals[(NSUInteger)idx].doubleValue + sec);
+        total += sec;
+        count++;
     }
-    return @[
-        [NSString stringWithFormat:@"%@ · %ld 次", [self formatDurationShort:daySec], (long)dayCnt],
-        [NSString stringWithFormat:@"%@ · %ld 次", [self formatDurationShort:weekSec], (long)weekCnt],
-        [NSString stringWithFormat:@"%@ · %ld 次", [self formatDurationShort:monthSec], (long)monthCnt]
-    ];
+
+    double peak = 0;
+    NSInteger peakIdx = 0;
+    for (NSInteger i = 0; i < buckets; i++) {
+        double v = vals[(NSUInteger)i].doubleValue;
+        if (v > peak) { peak = v; peakIdx = i; }
+    }
+
+    NSMutableArray<NSString *> *labels = [NSMutableArray arrayWithCapacity:buckets];
+    if (tab == 0) {
+        for (NSInteger i = 0; i < 24; i++) {
+            if (i == 0 || i == 6 || i == 12 || i == 18 || i == 23) {
+                [labels addObject:[NSString stringWithFormat:@"%ld时", (long)i]];
+            } else {
+                [labels addObject:@""];
+            }
+        }
+    } else if (tab == 1) {
+        NSArray<NSString *> *wdNames = @[@"一", @"二", @"三", @"四", @"五", @"六", @"日"];
+        [labels addObjectsFromArray:wdNames];
+    } else {
+        for (NSInteger i = 1; i <= daysInMonth; i++) {
+            if (i == 1 || i == 8 || i == 15 || i == 22 || i == daysInMonth) {
+                [labels addObject:[NSString stringWithFormat:@"%ld", (long)i]];
+            } else {
+                [labels addObject:@""];
+            }
+        }
+    }
+
+    NSString *peakText = @"暂无专注记录";
+    if (count > 0 && peak > 0) {
+        NSString *shortDur = [self formatDurationShort:peak];
+        if (tab == 0) {
+            peakText = [NSString stringWithFormat:@"峰值 %ld:00 · %@", (long)peakIdx, shortDur];
+        } else if (tab == 1) {
+            NSArray<NSString *> *wdNames = @[@"周一", @"周二", @"周三", @"周四", @"周五", @"周六", @"周日"];
+            peakText = [NSString stringWithFormat:@"峰值 %@ · %@", wdNames[peakIdx], shortDur];
+        } else {
+            peakText = [NSString stringWithFormat:@"峰值 %ld 日 · %@", (long)peakIdx + 1, shortDur];
+        }
+    }
+
+    NSString *summary = [NSString stringWithFormat:@"%@ · %ld 次",
+                         [self formatDurationShort:total], (long)count];
+
+    return @{@"values": vals,
+             @"labels": labels,
+             @"total": @(total),
+             @"count": @(count),
+             @"peak": @(peak),
+             @"peakText": peakText,
+             @"summary": summary};
 }
 
 // 下一次开始时调用：休息计时重置为 0
