@@ -607,9 +607,10 @@ typedef NS_ENUM(NSInteger, AppState) {
     self.timeLabel.stringValue = text;
 }
 
-// 休息态「重新学习」：回到时长设置界面，由用户重新选择后再开始
+// 休息态「重新学习」：打开时长设置界面重新选时长；
+// 休息正计时与浮窗继续保持显示，直到用户点「开始」进入下一轮倒计时（startCountdown 会重置休息计时）
 - (void)restartStudy {
-    [self backToSettings];
+    [self openSettings];
 }
 
 // 下一次开始时调用：休息计时重置为 0
