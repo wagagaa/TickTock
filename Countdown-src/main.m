@@ -196,7 +196,10 @@ typedef NS_ENUM(NSInteger, AppState) {
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     [self setupMenuBar];
     [self buildSettingsWindow];
-    [self openSettings];
+    // 默认启动即显示休息中浮窗（正计时从 0 开始，统计默认收起）；
+    // 点「重新学习」或菜单栏 ⏱ →「设置…」再开始一轮专注
+    [NSApp activateIgnoringOtherApps:YES];
+    [self startBreak];
 }
 
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender {
