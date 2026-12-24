@@ -36,6 +36,10 @@ typedef NS_ENUM(NSInteger, AppState) {
 @property (nonatomic, assign) BOOL extraTimeUsed;   // 补时机会是否已用
 @property (nonatomic, assign) double focusMinutes;
 @property (nonatomic, assign) double focusTotalSeconds;
+// 专注记录与统计
+@property (nonatomic, assign) double focusAccumulatedSeconds; // 本轮专注累计秒数（初始时长 + 补时）
+@property (nonatomic, assign) BOOL focusRecorded;             // 本轮是否已写入统计
+@property (nonatomic, assign) BOOL statsExpanded;             // 休息态统计面板是否展开（默认收起）
 // 菜单栏
 @property (nonatomic, strong) NSStatusItem *statusItem;
 // 浮窗控件
@@ -156,6 +160,17 @@ typedef NS_ENUM(NSInteger, AppState) {
     button.attributedTitle = a;
 }
 
+// 链接式小按钮：无边框无底色，只有浅色文字（用于「统计 ▾」展开标记、返回等）
+- (void)styleLinkButton:(NSButton *)button {
+    [[button cell] setBezeled:NO];
+    [[button cell] setBordered:NO];
+    [[button cell] setFocusRingType:NSFocusRingTypeNone];
+    NSAttributedString *a = [[NSAttributedString alloc] initWithString:button.title
+        attributes:@{NSFontAttributeName: [NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
+                     NSForegroundColorAttributeName: [NSColor secondaryLabelColor]}];
+    button.attributedTitle = a;
+}
+
 #pragma mark - 设置窗口
 - (void)buildSettingsWindow {
     NSRect frame = NSMakeRect(0, 0, 340, 170);
@@ -213,6 +228,10 @@ typedef NS_ENUM(NSInteger, AppState) {
 }
 
 - (void)backToSettings {
+    // 到点后（选择补时 / 打分阶段）中途退出，也算完成一次专注，补记一条统计
+    if (self.state == StateChoice || self.state == StateRating) {
+        [self recordFocusSession];
+    }
     [self.focusTimer invalidate]; self.focusTimer = nil;
     [self.breakTimer invalidate]; self.breakTimer = nil;
     self.focusEndDate = nil;
@@ -253,7 +272,14 @@ typedef NS_ENUM(NSInteger, AppState) {
 // 统一浮窗容器：圆角背景 + 状态圆点 + 标题（右上角不放关闭按钮，返回设置走菜单栏）
 - (NSView *)panelRootWithTitle:(NSString *)title
                        dotColor:(NSColor *)dotColor {
-    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, 136)];
+    return [self panelRootWithTitle:title dotColor:dotColor height:136];
+}
+
+// 可指定高度的浮窗容器：圆点与标题锚定在顶部（距顶偏移与 136 高时一致）
+- (NSView *)panelRootWithTitle:(NSString *)title
+                       dotColor:(NSColor *)dotColor
+                         height:(CGFloat)height {
+    NSView *root = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 260, height)];
     root.wantsLayer = YES;
     root.layer.cornerRadius = 18;
     root.layer.masksToBounds = YES;
@@ -261,16 +287,16 @@ typedef NS_ENUM(NSInteger, AppState) {
     root.layer.borderWidth = 1;
     root.layer.borderColor = [NSColor separatorColor].CGColor;
 
-    // 状态指示圆点（左内边距 20）
-    NSView *dot = [[NSView alloc] initWithFrame:NSMakeRect(20, 106, 8, 8)];
+    // 状态指示圆点（左内边距 20，距顶 22）
+    NSView *dot = [[NSView alloc] initWithFrame:NSMakeRect(20, height - 30, 8, 8)];
     dot.wantsLayer = YES;
     dot.layer.cornerRadius = 4;
     dot.layer.backgroundColor = dotColor.CGColor;
     [root addSubview:dot];
 
-    // 标题（不贴边，距左 34）
+    // 标题（不贴边，距左 34，距顶 17）
     NSTextField *cap = [self labelWithText:title
-                                     frame:NSMakeRect(34, 103, 206, 16)
+                                     frame:NSMakeRect(34, height - 33, 206, 16)
                                       font:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]
                                      color:[NSColor secondaryLabelColor]];
     [root addSubview:cap];
@@ -403,21 +429,60 @@ typedef NS_ENUM(NSInteger, AppState) {
             break;
         }
         case StateBreak: {
-            root = [self panelRootWithTitle:@"休息中" dotColor:[self accentGreen]];
+            // 收起时 260x136；展开统计后向下延伸（顶部位置保持不变）
+            CGFloat H = self.statsExpanded ? 268 : 136;
+            root = [self panelRootWithTitle:@"休息中" dotColor:[self accentGreen] height:H];
+
+            // 右上角统计展开/收起标记（默认收起）
+            NSButton *toggle = [self buttonWithTitle:(self.statsExpanded ? @"收起 ▴" : @"统计 ▾")
+                                               frame:NSMakeRect(200, H - 36, 46, 22)
+                                              action:@selector(toggleStats)
+                                                 tag:0];
+            [self styleLinkButton:toggle];
+            [root addSubview:toggle];
+
             NSTextField *t = [self labelWithText:@"00:00"
-                                            frame:NSMakeRect(0, 46, 260, 54)
+                                            frame:NSMakeRect(0, H - 90, 260, 54)
                                              font:[NSFont monospacedDigitSystemFontOfSize:42
                                                                                    weight:NSFontWeightMedium]
                                             color:[NSColor labelColor]];
             t.alignment = NSTextAlignmentCenter;
             [root addSubview:t];
             self.timeLabel = t;
+
             NSButton *again = [self buttonWithTitle:@"重新学习"
-                                              frame:NSMakeRect(60, 8, 140, 30)
+                                              frame:NSMakeRect(60, H - 128, 140, 30)
                                              action:@selector(restartStudy)
                                                 tag:0];
             [self stylePrimaryButton:again];
             [root addSubview:again];
+
+            if (self.statsExpanded) {
+                // 分隔线
+                NSView *sep = [[NSView alloc] initWithFrame:NSMakeRect(22, H - 142, 216, 1)];
+                sep.wantsLayer = YES;
+                sep.layer.backgroundColor = [NSColor separatorColor].CGColor;
+                [root addSubview:sep];
+
+                // 今日 / 本周 / 本月专注时长（含次数）
+                NSArray<NSString *> *titles = @[@"今日专注", @"本周专注", @"本月专注"];
+                NSArray<NSString *> *values = [self statsRowValues];
+                for (NSUInteger i = 0; i < titles.count; i++) {
+                    CGFloat y = H - 172 - (CGFloat)i * 34;
+                    NSTextField *name = [self labelWithText:titles[i]
+                                                      frame:NSMakeRect(22, y + 4, 74, 18)
+                                                       font:[NSFont systemFontOfSize:12]
+                                                      color:[NSColor secondaryLabelColor]];
+                    [root addSubview:name];
+                    NSTextField *val = [self labelWithText:values[i]
+                                                     frame:NSMakeRect(98, y, 140, 24)
+                                                      font:[NSFont monospacedDigitSystemFontOfSize:13
+                                                                                            weight:NSFontWeightMedium]
+                                                     color:[NSColor labelColor]];
+                    val.alignment = NSTextAlignmentRight;
+                    [root addSubview:val];
+                }
+            }
             break;
         }
         case StateIdle:
@@ -425,7 +490,16 @@ typedef NS_ENUM(NSInteger, AppState) {
     }
 
     if (root) {
+        // 先按内容高度调整窗口尺寸（如休息态展开统计）：顶部位置固定，向下伸缩；
+        // 再赋 contentView，因为 setContentView 会把内容视图 frame 改成窗口当前内容大小
+        CGFloat targetH = root.frame.size.height;
+        NSRect f = self.panel.frame;
+        if (fabs(f.size.height - targetH) > 0.5 || fabs(f.size.width - 260.0) > 0.5) {
+            NSRect nf = NSMakeRect(f.origin.x, NSMaxY(f) - targetH, 260, targetH);
+            [self.panel setFrame:nf display:NO];
+        }
         self.panel.contentView = root;
+        root.frame = NSMakeRect(0, 0, 260, targetH);
         [self.panel orderFrontRegardless];
         // 补时界面：让浮窗成为 key window 并把键盘焦点交给输入框，否则无法输入。
         // 次按钮样式统一后，其他状态不主动抢焦点。
@@ -448,6 +522,9 @@ typedef NS_ENUM(NSInteger, AppState) {
     self.focusMinutes = fm > 0 ? fm : 45;
     self.focusTotalSeconds = self.focusMinutes * 60.0;
     self.extraTimeUsed = NO;
+    // 本轮专注累计秒数：初始时长，补时会再往上加
+    self.focusAccumulatedSeconds = self.focusTotalSeconds;
+    self.focusRecorded = NO;
 
     self.focusEndDate = [NSDate dateWithTimeIntervalSinceNow:self.focusTotalSeconds];
     [self.settingsWindow orderOut:nil];
@@ -536,6 +613,7 @@ typedef NS_ENUM(NSInteger, AppState) {
     // 补时 = 专注继续，作废刚才到点时记录的休息起点
     self.breakStartDate = nil;
     self.focusTotalSeconds = minutes * 60.0;
+    self.focusAccumulatedSeconds += minutes * 60.0;
     self.focusEndDate = [NSDate dateWithTimeIntervalSinceNow:self.focusTotalSeconds];
     [self applyState:StateFocus];
     [self updateFocus];
@@ -549,6 +627,8 @@ typedef NS_ENUM(NSInteger, AppState) {
 
 #pragma mark - 打分
 - (void)goRating {
+    // 本轮专注到此结束，写入统计（同一轮只记一次）
+    [self recordFocusSession];
     [self.focusTimer invalidate]; self.focusTimer = nil;
     self.focusEndDate = nil;
     [self applyState:StateRating];
@@ -566,6 +646,8 @@ typedef NS_ENUM(NSInteger, AppState) {
 #pragma mark - 休息流程（正计时：从 0 开始往上计）
 - (void)startBreak {
     [self.breakTimer invalidate];
+    // 每次进入休息，统计面板默认收起
+    self.statsExpanded = NO;
     // 起点已在专注到点时记录；这里仅兜底（正常流程不会触发）
     if (!self.breakStartDate) self.breakStartDate = [NSDate date];
     [self applyState:StateBreak];
@@ -611,6 +693,70 @@ typedef NS_ENUM(NSInteger, AppState) {
 // 休息正计时与浮窗继续保持显示，直到用户点「开始」进入下一轮倒计时（startCountdown 会重置休息计时）
 - (void)restartStudy {
     [self openSettings];
+}
+
+#pragma mark - 统计（专注时长：天 / 周 / 月）
+// 休息态右上角「统计 ▾ / 收起 ▴」切换
+- (void)toggleStats {
+    self.statsExpanded = !self.statsExpanded;
+    [self applyState:StateBreak];
+    [self updateBreak]; // 重建浮窗后立即刷新一次时间，避免短暂显示 00:00
+}
+
+// 读取已保存的专注记录：[{ t: 结束时间戳, s: 专注秒数 }]
+- (NSArray<NSDictionary *> *)focusRecords {
+    NSArray *a = [[NSUserDefaults standardUserDefaults] arrayForKey:@"focus_records"];
+    return a ?: @[];
+}
+
+// 写入一条专注记录（同一轮只记一次；不足 1 分钟的不计入）
+- (void)recordFocusSession {
+    if (self.focusRecorded) return;
+    if (self.focusAccumulatedSeconds < 60) return;
+    self.focusRecorded = YES;
+    NSMutableArray *arr = [NSMutableArray arrayWithArray:[self focusRecords]];
+    [arr addObject:@{@"t": @([[NSDate date] timeIntervalSince1970]),
+                     @"s": @(self.focusAccumulatedSeconds)}];
+    [[NSUserDefaults standardUserDefaults] setObject:arr forKey:@"focus_records"];
+}
+
+// 时长简写：1h 25m / 45m / <1m
+- (NSString *)formatDurationShort:(double)seconds {
+    if (seconds <= 0) return @"0m";
+    long totalMin = (long)(seconds / 60.0);
+    if (totalMin < 1) return @"<1m";
+    long h = totalMin / 60;
+    long m = totalMin % 60;
+    if (h > 0) return [NSString stringWithFormat:@"%ldh %02ldm", h, m];
+    return [NSString stringWithFormat:@"%ldm", m];
+}
+
+// 今日 / 本周 / 本月 三行文案（专注时长 + 次数）；一周从周一开始
+- (NSArray<NSString *> *)statsRowValues {
+    NSDate *now = [NSDate date];
+    NSCalendar *cal = [[NSCalendar currentCalendar] copy];
+    cal.firstWeekday = 2; // 周一作为一周的第一天
+    NSDate *dayStart = [cal startOfDayForDate:now];
+    NSDate *weekStart = nil;
+    NSDate *monthStart = nil;
+    [cal rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&weekStart interval:NULL forDate:now];
+    [cal rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:NULL forDate:now];
+
+    double daySec = 0, weekSec = 0, monthSec = 0;
+    NSInteger dayCnt = 0, weekCnt = 0, monthCnt = 0;
+    for (NSDictionary *r in [self focusRecords]) {
+        double sec = [r[@"s"] doubleValue];
+        if (sec <= 0) continue;
+        NSDate *d = [NSDate dateWithTimeIntervalSince1970:[r[@"t"] doubleValue]];
+        if ([d compare:dayStart] != NSOrderedAscending)   { daySec += sec;   dayCnt++; }
+        if ([d compare:weekStart] != NSOrderedAscending)  { weekSec += sec;  weekCnt++; }
+        if ([d compare:monthStart] != NSOrderedAscending) { monthSec += sec; monthCnt++; }
+    }
+    return @[
+        [NSString stringWithFormat:@"%@ · %ld 次", [self formatDurationShort:daySec], (long)dayCnt],
+        [NSString stringWithFormat:@"%@ · %ld 次", [self formatDurationShort:weekSec], (long)weekCnt],
+        [NSString stringWithFormat:@"%@ · %ld 次", [self formatDurationShort:monthSec], (long)monthCnt]
+    ];
 }
 
 // 下一次开始时调用：休息计时重置为 0
