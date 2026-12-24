@@ -197,7 +197,8 @@ typedef NS_ENUM(NSInteger, AppState) {
     [self setupMenuBar];
     [self buildSettingsWindow];
     // 默认启动即显示休息中浮窗（正计时从 0 开始，统计默认收起）；
-    // 点「重新学习」或菜单栏 ⏱ →「设置…」再开始一轮专注
+    // 无专注记录时按钮为「开始学习」，有过记录后为「重新学习」；
+    // 点击按钮或菜单栏 ⏱ →「设置…」再开始一轮专注
     [NSApp activateIgnoringOtherApps:YES];
     [self startBreak];
 }
@@ -408,7 +409,9 @@ typedef NS_ENUM(NSInteger, AppState) {
     NSScreen *screen = [NSScreen mainScreen];
     if (screen) {
         NSRect f = screen.visibleFrame;
-        [p setFrameOrigin:NSMakePoint(NSMidX(f) - 130, NSMaxY(f) - NSHeight(f) * 0.35)];
+        // 贴近屏幕右上角：距右边缘 24pt，距菜单栏下沿 24pt
+        [p setFrameOrigin:NSMakePoint(NSMaxX(f) - 24 - NSWidth(p.frame),
+                                      NSMaxY(f) - 24 - NSHeight(p.frame))];
     } else {
         [p center];
     }
@@ -605,7 +608,9 @@ typedef NS_ENUM(NSInteger, AppState) {
             [root addSubview:t];
             self.timeLabel = t;
 
-            NSButton *again = [self buttonWithTitle:@"重新学习"
+            // 首次启动（尚无专注记录）显示「开始学习」，有过专注记录后显示「重新学习」
+            NSString *studyTitle = [self focusRecords].count > 0 ? @"重新学习" : @"开始学习";
+            NSButton *again = [self buttonWithTitle:studyTitle
                                               frame:NSMakeRect((W - 140) / 2.0, H - 128, 140, 30)
                                              action:@selector(restartStudy)
                                                 tag:0];
@@ -670,13 +675,13 @@ typedef NS_ENUM(NSInteger, AppState) {
     }
 
     if (root) {
-        // 先按内容尺寸调整窗口（如休息态展开统计时加宽加高）：顶部中点固定，向两侧/下方伸缩；
+        // 先按内容尺寸调整窗口（如休息态展开统计时加宽加高）：右上角锚定，向左侧/下方伸缩；
         // 再赋 contentView，因为 setContentView 会把内容视图 frame 改成窗口当前内容大小
         CGFloat targetW = root.frame.size.width;
         CGFloat targetH = root.frame.size.height;
         NSRect f = self.panel.frame;
         if (fabs(f.size.height - targetH) > 0.5 || fabs(f.size.width - targetW) > 0.5) {
-            NSRect nf = NSMakeRect(NSMidX(f) - targetW / 2.0, NSMaxY(f) - targetH, targetW, targetH);
+            NSRect nf = NSMakeRect(NSMaxX(f) - targetW, NSMaxY(f) - targetH, targetW, targetH);
             [self.panel setFrame:nf display:NO];
         }
         self.panel.contentView = root;
@@ -871,7 +876,7 @@ typedef NS_ENUM(NSInteger, AppState) {
     self.timeLabel.stringValue = text;
 }
 
-// 休息态「重新学习」：打开时长设置界面重新选时长；
+// 休息态「开始学习 / 重新学习」：打开时长设置界面重新选时长；
 // 休息正计时与浮窗继续保持显示，直到用户点「开始」进入下一轮倒计时（startCountdown 会重置休息计时）
 - (void)restartStudy {
     [self openSettings];
