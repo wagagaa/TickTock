@@ -4,12 +4,12 @@
 
 ## 下载
 
-最新版本：[v1.0.8](https://github.com/wagagaa/TickTock/releases/tag/v1.0.8)
+最新版本：[v1.0.9](https://github.com/wagagaa/TickTock/releases/tag/v1.0.9)
 
 | 平台 | 文件 | 链接 |
 |------|------|------|
-| macOS（Intel + Apple Silicon） | `TickTock.dmg` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.8/TickTock.dmg) |
-| macOS（Intel + Apple Silicon） | `TickTock.zip` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.8/TickTock.zip) |
+| macOS（Intel + Apple Silicon） | `TickTock.dmg` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.9/TickTock.dmg) |
+| macOS（Intel + Apple Silicon） | `TickTock.zip` | [下载](https://github.com/wagagaa/TickTock/releases/download/v1.0.9/TickTock.zip) |
 
 Universal 双架构，支持 macOS 11.0+。应用未签名/未公证，首次打开若被 Gatekeeper 拦截，右键 → 打开，或执行 `xattr -cr /Applications/TickTock.app`。
 
