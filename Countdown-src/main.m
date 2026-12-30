@@ -293,6 +293,7 @@ typedef NS_ENUM(NSInteger, AppState) {
 @property (nonatomic, assign) BOOL statsExpanded;             // 休息态统计面板是否展开（默认收起）
 @property (nonatomic, assign) NSInteger statsTab;                 // 统计 tab：0 日 / 1 周 / 2 月
 @property (nonatomic, assign) NSInteger statsMetric;              // 纵轴指标：0 时长 / 1 次数 / 2 评分
+@property (nonatomic, strong) NSDate *statsAnchorDate;            // 统计筛选基准日期（默认今天）
 // 菜单栏
 @property (nonatomic, strong) NSStatusItem *statusItem;
 // 浮窗控件
@@ -696,9 +697,9 @@ typedef NS_ENUM(NSInteger, AppState) {
             break;
         }
         case StateBreak: {
-            // 收起时 260x136；展开统计后加宽到 300、加高到 430（右上角锚定，向左侧/下方伸缩）
-            CGFloat W = self.statsExpanded ? 300 : 260;
-            CGFloat H = self.statsExpanded ? 430 : 136;
+            // 收起时 260x136；展开统计后加宽到 320、加高到 462（右上角锚定，向左侧/下方伸缩）
+            CGFloat W = self.statsExpanded ? 320 : 260;
+            CGFloat H = self.statsExpanded ? 462 : 136;
             root = [self panelRootWithTitle:@"休息中" dotColor:[self accentGreen] width:W height:H];
 
             // 右上角统计展开/收起标记（默认收起）
@@ -734,22 +735,21 @@ typedef NS_ENUM(NSInteger, AppState) {
                 sep.layer.backgroundColor = [NSColor separatorColor].CGColor;
                 [root addSubview:sep];
 
-                // 汇总：当前 tab 与纵轴指标对应的汇总
+                // 汇总：当前筛选时间段与纵轴指标对应的汇总
                 NSDictionary *d = [self statsDataForTab:self.statsTab metric:self.statsMetric];
-                NSArray<NSString *> *titles = @[@"今日专注", @"本周专注", @"本月专注"];
-                [root addSubview:[self labelWithText:titles[self.statsTab]
-                                               frame:NSMakeRect(22, H - 174, 120, 18)
+                [root addSubview:[self labelWithText:d[@"periodTitle"]
+                                               frame:NSMakeRect(22, H - 174, 140, 18)
                                                 font:[NSFont systemFontOfSize:12]
                                                color:[NSColor secondaryLabelColor]]];
                 NSTextField *val = [self labelWithText:d[@"summary"]
-                                                 frame:NSMakeRect(W - 22 - 170, H - 178, 170, 22)
+                                                 frame:NSMakeRect(W - 22 - 140, H - 178, 140, 22)
                                                   font:[NSFont monospacedDigitSystemFontOfSize:13
                                                                                         weight:NSFontWeightMedium]
                                                  color:[NSColor labelColor]];
                 val.alignment = NSTextAlignmentRight;
                 [root addSubview:val];
 
-                // 日 / 周 / 月 切换 tab
+                // 日 / 周 / 月 切换 tab（聚合粒度）
                 NSArray<NSString *> *tabTitles = @[@"日", @"周", @"月"];
                 CGFloat tabY = H - 210;
                 CGFloat segW = (W - 44 - 8) / 3.0;
@@ -762,9 +762,79 @@ typedef NS_ENUM(NSInteger, AppState) {
                     [root addSubview:tab];
                 }
 
+                // 按年 / 月 / 日筛选时间段，并支持前后翻页与回到今天
+                NSCalendar *fc = [[NSCalendar currentCalendar] copy];
+                fc.firstWeekday = 2;
+                NSDate *anchor = [self statsAnchorOrDefault];
+                NSInteger curYear = [fc component:NSCalendarUnitYear fromDate:anchor];
+                NSInteger curMonth = [fc component:NSCalendarUnitMonth fromDate:anchor];
+                NSInteger curDay = [fc component:NSCalendarUnitDay fromDate:anchor];
+                NSInteger daysInCurMonth = [fc rangeOfUnit:NSCalendarUnitDay
+                                                   inUnit:NSCalendarUnitMonth
+                                                  forDate:anchor].length;
+                NSInteger nowYear = [fc component:NSCalendarUnitYear fromDate:[NSDate date]];
+                NSInteger firstYear = nowYear - 5;
+                for (NSDictionary *r in [self focusRecords]) {
+                    NSInteger y = [fc component:NSCalendarUnitYear
+                                       fromDate:[NSDate dateWithTimeIntervalSince1970:[r[@"t"] doubleValue]]];
+                    if (y < firstYear) firstYear = y;
+                }
+
+                CGFloat filterY = H - 242;
+                NSPopUpButton *yearPop = [self popupWithFrame:NSMakeRect(22, filterY, 60, 23)
+                                                       action:@selector(selectStatsYear:)];
+                for (NSInteger y = firstYear; y <= nowYear; y++) {
+                    [yearPop addItemWithTitle:[NSString stringWithFormat:@"%ld", (long)y]];
+                }
+                [yearPop selectItemWithTitle:[NSString stringWithFormat:@"%ld", (long)curYear]];
+                [root addSubview:yearPop];
+
+                NSPopUpButton *monthPop = [self popupWithFrame:NSMakeRect(85, filterY, 58, 23)
+                                                        action:@selector(selectStatsMonth:)];
+                for (NSInteger m = 1; m <= 12; m++) {
+                    [monthPop addItemWithTitle:[NSString stringWithFormat:@"%ld月", (long)m]];
+                }
+                [monthPop selectItemAtIndex:curMonth - 1];
+                [root addSubview:monthPop];
+
+                NSPopUpButton *dayPop = [self popupWithFrame:NSMakeRect(146, filterY, 58, 23)
+                                                      action:@selector(selectStatsDay:)];
+                for (NSInteger dd = 1; dd <= daysInCurMonth; dd++) {
+                    [dayPop addItemWithTitle:[NSString stringWithFormat:@"%ld日", (long)dd]];
+                }
+                [dayPop selectItemAtIndex:MIN(curDay, daysInCurMonth) - 1];
+                dayPop.enabled = (self.statsTab != 2); // 月视图按年+月筛选
+                [root addSubview:dayPop];
+
+                NSButton *prev = [self buttonWithTitle:@"‹"
+                                                 frame:NSMakeRect(207, filterY, 22, 23)
+                                                action:@selector(shiftStatsPeriod:)
+                                                   tag:-1];
+                [self styleStatsTabButton:prev selected:NO];
+                [root addSubview:prev];
+
+                NSDateComponents *ac = [fc components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay)
+                                              fromDate:anchor];
+                NSDateComponents *nc = [fc components:(NSCalendarUnitYear | NSCalendarUnitMonth | NSCalendarUnitDay)
+                                              fromDate:[NSDate date]];
+                BOOL isToday = (ac.year == nc.year && ac.month == nc.month && ac.day == nc.day);
+                NSButton *today = [self buttonWithTitle:@"今天"
+                                                  frame:NSMakeRect(232, filterY, 40, 23)
+                                                 action:@selector(resetStatsAnchorToToday)
+                                                    tag:0];
+                [self styleStatsTabButton:today selected:isToday];
+                [root addSubview:today];
+
+                NSButton *next = [self buttonWithTitle:@"›"
+                                                 frame:NSMakeRect(275, filterY, 22, 23)
+                                                action:@selector(shiftStatsPeriod:)
+                                                   tag:1];
+                [self styleStatsTabButton:next selected:NO];
+                [root addSubview:next];
+
                 // 纵轴指标切换：时长 / 次数 / 评分
                 NSArray<NSString *> *metricTitles = @[@"时长", @"次数", @"评分"];
-                CGFloat metricY = H - 242;
+                CGFloat metricY = H - 270;
                 for (NSInteger i = 0; i < 3; i++) {
                     NSButton *m = [self buttonWithTitle:metricTitles[i]
                                                   frame:NSMakeRect(22 + i * (segW + 4), metricY, segW, 22)
@@ -967,8 +1037,9 @@ typedef NS_ENUM(NSInteger, AppState) {
 #pragma mark - 休息流程（正计时：从 0 开始往上计）
 - (void)startBreak {
     [self.breakTimer invalidate];
-    // 每次进入休息，统计面板默认收起
+    // 每次进入休息，统计回到今天的日视图（面板保持原有展开/收起状态）
     self.statsTab = 0;
+    self.statsAnchorDate = [NSDate date];
     // 起点已在专注到点时记录；这里仅兜底（正常流程不会触发）
     if (!self.breakStartDate) self.breakStartDate = [NSDate date];
     [self applyState:StateBreak];
@@ -1040,6 +1111,104 @@ typedef NS_ENUM(NSInteger, AppState) {
     [self updateBreak];
 }
 
+#pragma mark - 统计时间段筛选（年 / 月 / 日）
+
+- (NSDate *)statsAnchorOrDefault {
+    return self.statsAnchorDate ?: [NSDate date];
+}
+
+// 紧凑下拉框样式
+- (NSPopUpButton *)popupWithFrame:(NSRect)frame action:(SEL)action {
+    NSPopUpButton *p = [[NSPopUpButton alloc] initWithFrame:frame pullsDown:NO];
+    p.target = self;
+    p.action = action;
+    p.controlSize = NSControlSizeSmall;
+    p.font = [NSFont systemFontOfSize:10.5];
+    return p;
+}
+
+// 按年月日设置筛选基准日期（自动把日 clamp 到目标月最大天数）
+- (void)setStatsAnchorYear:(NSInteger)y month:(NSInteger)m day:(NSInteger)d {
+    NSCalendar *cal = [[NSCalendar currentCalendar] copy];
+    cal.firstWeekday = 2;
+    NSDateComponents *probe = [[NSDateComponents alloc] init];
+    probe.calendar = cal;
+    probe.year = y;
+    probe.month = m;
+    probe.day = 1;
+    probe.hour = 12;
+    NSDate *first = [cal dateFromComponents:probe];
+    if (!first) return;
+    NSInteger maxDay = [cal rangeOfUnit:NSCalendarUnitDay
+                                inUnit:NSCalendarUnitMonth
+                               forDate:first].length;
+    NSDateComponents *c = [[NSDateComponents alloc] init];
+    c.calendar = cal;
+    c.year = y;
+    c.month = m;
+    c.day = MAX(1, MIN(d, maxDay));
+    c.hour = 12;
+    self.statsAnchorDate = [cal dateFromComponents:c];
+    [self applyState:StateBreak];
+    [self updateBreak];
+}
+
+- (void)selectStatsYear:(NSPopUpButton *)sender {
+    NSCalendar *cal = [[NSCalendar currentCalendar] copy];
+    cal.firstWeekday = 2;
+    NSDate *a = [self statsAnchorOrDefault];
+    [self setStatsAnchorYear:sender.selectedItem.title.integerValue
+                       month:[cal component:NSCalendarUnitMonth fromDate:a]
+                         day:[cal component:NSCalendarUnitDay fromDate:a]];
+}
+
+- (void)selectStatsMonth:(NSPopUpButton *)sender {
+    NSCalendar *cal = [[NSCalendar currentCalendar] copy];
+    cal.firstWeekday = 2;
+    NSDate *a = [self statsAnchorOrDefault];
+    [self setStatsAnchorYear:[cal component:NSCalendarUnitYear fromDate:a]
+                       month:[sender indexOfSelectedItem] + 1
+                         day:[cal component:NSCalendarUnitDay fromDate:a]];
+}
+
+- (void)selectStatsDay:(NSPopUpButton *)sender {
+    NSCalendar *cal = [[NSCalendar currentCalendar] copy];
+    cal.firstWeekday = 2;
+    NSDate *a = [self statsAnchorOrDefault];
+    [self setStatsAnchorYear:[cal component:NSCalendarUnitYear fromDate:a]
+                       month:[cal component:NSCalendarUnitMonth fromDate:a]
+                         day:[sender indexOfSelectedItem] + 1];
+}
+
+// 按当前 tab 粒度前后翻页：日 ±1 天 / 周 ±1 周 / 月 ±1 月
+- (void)shiftStatsPeriod:(NSButton *)sender {
+    NSCalendar *cal = [[NSCalendar currentCalendar] copy];
+    cal.firstWeekday = 2;
+    NSDate *a = [self statsAnchorOrDefault];
+    NSInteger delta = sender.tag;
+    if (self.statsTab == 2) {
+        NSInteger y = [cal component:NSCalendarUnitYear fromDate:a];
+        NSInteger m = [cal component:NSCalendarUnitMonth fromDate:a] + delta;
+        while (m < 1) { m += 12; y--; }
+        while (m > 12) { m -= 12; y++; }
+        [self setStatsAnchorYear:y month:m day:[cal component:NSCalendarUnitDay fromDate:a]];
+        return;
+    }
+    NSInteger days = (self.statsTab == 1) ? delta * 7 : delta;
+    self.statsAnchorDate = [cal dateByAddingUnit:NSCalendarUnitDay
+                                           value:days
+                                          toDate:a
+                                         options:0];
+    [self applyState:StateBreak];
+    [self updateBreak];
+}
+
+- (void)resetStatsAnchorToToday {
+    self.statsAnchorDate = [NSDate date];
+    [self applyState:StateBreak];
+    [self updateBreak];
+}
+
 // tab 按钮样式：选中为实心主色 + 白字，未选中为透明底 + 次级文字
 - (void)styleStatsTabButton:(NSButton *)button selected:(BOOL)selected {
     [[button cell] setBezeled:NO];
@@ -1084,23 +1253,35 @@ typedef NS_ENUM(NSInteger, AppState) {
     return [NSString stringWithFormat:@"%ldm", m];
 }
 
-// 统计图数据：按 tab 把专注记录归入时间桶，按 metric 生成纵轴序列与 hover 详情
-// 日：今日 24 小时（每小时一桶）；周：本周 7 天；月：本月每天
+// 统计图数据：按筛选的时间段与 tab 粒度把专注记录归入时间桶，按 metric 生成纵轴序列与 hover 详情
+// 日：所选日期 24 小时（每小时一桶）；周：所选日期所在周 7 天；月：所选日期所在月每天
 // metric：0 时长（秒）/ 1 次数 / 2 平均评分
-// 返回 @{ values, labels, details, total, count, peak, peakText, summary, maxLabel, yFloor }
+// 返回 @{ periodTitle, values, labels, details, total, count, peak, peakText, summary, maxLabel, yFloor }
 - (NSDictionary *)statsDataForTab:(NSInteger)tab metric:(NSInteger)metric {
     NSCalendar *cal = [[NSCalendar currentCalendar] copy];
     cal.firstWeekday = 2; // 周一作为一周的第一天
-    NSDate *now = [NSDate date];
-    NSDate *dayStart = [cal startOfDayForDate:now];
+    NSDate *anchor = [self statsAnchorOrDefault];
+    NSDate *dayStart = [cal startOfDayForDate:anchor];
     NSDate *weekStart = nil;
     NSDate *monthStart = nil;
-    [cal rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&weekStart interval:NULL forDate:now];
-    [cal rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:NULL forDate:now];
+    [cal rangeOfUnit:NSCalendarUnitWeekOfYear startDate:&weekStart interval:NULL forDate:anchor];
+    [cal rangeOfUnit:NSCalendarUnitMonth startDate:&monthStart interval:NULL forDate:anchor];
+    NSDate *dayEnd = [cal dateByAddingUnit:NSCalendarUnitDay value:1 toDate:dayStart options:0];
+    NSDate *weekEnd = [cal dateByAddingUnit:NSCalendarUnitDay value:7 toDate:weekStart options:0];
+    NSDate *monthEnd = [cal dateByAddingUnit:NSCalendarUnitMonth value:1 toDate:monthStart options:0];
     NSInteger daysInMonth = [cal rangeOfUnit:NSCalendarUnitDay
                                       inUnit:NSCalendarUnitMonth
-                                     forDate:now].length;
-    NSInteger monthNum = [cal component:NSCalendarUnitMonth fromDate:now];
+                                     forDate:anchor].length;
+    NSInteger monthNum = [cal component:NSCalendarUnitMonth fromDate:anchor];
+    NSInteger yearNum = [cal component:NSCalendarUnitYear fromDate:anchor];
+
+    NSDateFormatter *dfDay = [[NSDateFormatter alloc] init];
+    dfDay.dateFormat = @"yyyy-MM-dd";
+    NSDateFormatter *dfMD = [[NSDateFormatter alloc] init];
+    dfMD.dateFormat = @"M/d";
+    NSDateFormatter *hm = [[NSDateFormatter alloc] init];
+    hm.dateFormat = @"HH:mm";
+    NSArray<NSString *> *weekFull = @[@"周一", @"周二", @"周三", @"周四", @"周五", @"周六", @"周日"];
 
     NSInteger buckets = 24;
     if (tab == 1) buckets = 7;
@@ -1126,16 +1307,16 @@ typedef NS_ENUM(NSInteger, AppState) {
         NSDate *d = [NSDate dateWithTimeIntervalSince1970:[r[@"t"] doubleValue]];
         NSInteger idx = -1;
         if (tab == 0) {
-            if ([d compare:dayStart] != NSOrderedAscending) {
+            if ([d compare:dayStart] != NSOrderedAscending && [d compare:dayEnd] == NSOrderedAscending) {
                 idx = [cal component:NSCalendarUnitHour fromDate:d];
             }
         } else if (tab == 1) {
-            if ([d compare:weekStart] != NSOrderedAscending) {
+            if ([d compare:weekStart] != NSOrderedAscending && [d compare:weekEnd] == NSOrderedAscending) {
                 NSInteger wd = [cal component:NSCalendarUnitWeekday fromDate:d]; // 1=周日 … 7=周六
                 idx = (wd + 5) % 7;                                               // 周一=0 … 周日=6
             }
         } else {
-            if ([d compare:monthStart] != NSOrderedAscending) {
+            if ([d compare:monthStart] != NSOrderedAscending && [d compare:monthEnd] == NSOrderedAscending) {
                 idx = [cal component:NSCalendarUnitDay fromDate:d] - 1;
             }
         }
@@ -1149,10 +1330,6 @@ typedef NS_ENUM(NSInteger, AppState) {
         totalSec += sec;
         totalCount++;
     }
-
-    NSDateFormatter *hm = [[NSDateFormatter alloc] init];
-    hm.dateFormat = @"HH:mm";
-    NSArray<NSString *> *weekFull = @[@"周一", @"周二", @"周三", @"周四", @"周五", @"周六", @"周日"];
 
     NSMutableArray<NSNumber *> *vals = [NSMutableArray arrayWithCapacity:buckets];
     NSMutableArray<NSString *> *details = [NSMutableArray arrayWithCapacity:buckets];
@@ -1172,9 +1349,11 @@ typedef NS_ENUM(NSInteger, AppState) {
 
         NSString *title;
         if (tab == 0) {
-            title = [NSString stringWithFormat:@"%02ld:00–%02ld:00", (long)i, (long)((i + 1) % 24)];
+            title = [NSString stringWithFormat:@"%@ %02ld:00–%02ld:00",
+                     [dfDay stringFromDate:dayStart], (long)i, (long)((i + 1) % 24)];
         } else if (tab == 1) {
-            title = weekFull[(NSUInteger)i];
+            NSDate *bd = [cal dateByAddingUnit:NSCalendarUnitDay value:i toDate:weekStart options:0];
+            title = [NSString stringWithFormat:@"%@ %@", [dfMD stringFromDate:bd], weekFull[(NSUInteger)i]];
         } else {
             title = [NSString stringWithFormat:@"%ld 月 %ld 日", (long)monthNum, (long)i + 1];
         }
@@ -1240,9 +1419,26 @@ typedef NS_ENUM(NSInteger, AppState) {
         }
     }
 
-    NSString *bucketName = (tab == 0) ? [NSString stringWithFormat:@"%ld时", (long)peakIdx]
-                         : (tab == 1) ? weekFull[(NSUInteger)peakIdx]
-                                      : [NSString stringWithFormat:@"%ld 日", (long)peakIdx + 1];
+    NSString *periodTitle;
+    if (tab == 0) {
+        periodTitle = [dfDay stringFromDate:dayStart];
+    } else if (tab == 1) {
+        NSDate *lastDay = [cal dateByAddingUnit:NSCalendarUnitDay value:-1 toDate:weekEnd options:0];
+        periodTitle = [NSString stringWithFormat:@"%@ ~ %@",
+                       [dfMD stringFromDate:weekStart], [dfMD stringFromDate:lastDay]];
+    } else {
+        periodTitle = [NSString stringWithFormat:@"%04ld-%02ld", (long)yearNum, (long)monthNum];
+    }
+
+    NSString *bucketName;
+    if (tab == 0) {
+        bucketName = [NSString stringWithFormat:@"%ld时", (long)peakIdx];
+    } else if (tab == 1) {
+        NSDate *pd = [cal dateByAddingUnit:NSCalendarUnitDay value:peakIdx toDate:weekStart options:0];
+        bucketName = [NSString stringWithFormat:@"%@ %@", [dfMD stringFromDate:pd], weekFull[(NSUInteger)peakIdx]];
+    } else {
+        bucketName = [NSString stringWithFormat:@"%ld 月 %ld 日", (long)monthNum, (long)peakIdx + 1];
+    }
     NSString *peakText = @"暂无专注记录";
     NSString *maxLabel = @"0";
     double yFloor = 60.0;
@@ -1276,7 +1472,8 @@ typedef NS_ENUM(NSInteger, AppState) {
                    [self formatDurationShort:totalSec], (long)totalCount];
     }
 
-    return @{@"values": vals,
+    return @{@"periodTitle": periodTitle,
+             @"values": vals,
              @"labels": labels,
              @"details": details,
              @"total": @(totalSec),
